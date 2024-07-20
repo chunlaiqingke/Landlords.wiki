@@ -84,3 +84,66 @@ public class ProtobufProxy implements Proxy{
 }
 
 ```
+
+ProtobufTransferHandler方法介绍，需要实现数据流入的handler，并没有实现outbound，说明只处理请求，不处理响应
+```java
+public class ProtobufTransferHandler extends ChannelInboundHandlerAdapter {
+//断开链接，掉线
+	@Override
+	public void handlerRemoved(ChannelHandlerContext ctx) {
+		ClientSide client = ServerContains.CLIENT_SIDE_MAP.get(getId(ctx.channel()));
+		SimplePrinter.serverLog("client " + client.getId() + "(" + client.getNickname() + ") disconnected");
+		clientOfflineEvent(ctx.channel());
+		ctx.channel().close();
+	}
+
+//建立链接的时候调用
+	@Override
+	public void channelRegistered(ChannelHandlerContext ctx) throws Exception {
+		Channel ch = ctx.channel();
+
+		//init client info
+		ClientSide clientSide = new ClientSide(getId(ctx.channel()), ClientStatus.TO_CHOOSE, ch);
+		clientSide.setNickname(String.valueOf(clientSide.getId()));
+		clientSide.setRole(ClientRole.PLAYER);
+
+		ServerContains.CLIENT_SIDE_MAP.put(clientSide.getId(), clientSide);
+		SimplePrinter.serverLog("Has client connect to the server: " + clientSide.getId());
+
+		ChannelUtils.pushToClient(ch, ClientEventCode.CODE_CLIENT_CONNECT, String.valueOf(clientSide.getId()));
+		ChannelUtils.pushToClient(ch, ClientEventCode.CODE_CLIENT_NICKNAME_SET, null);
+	}
+
+//有请求过来的时候调用
+	@Override
+	public void channelRead(ChannelHandlerContext ctx, Object msg) throws Exception {
+		if (msg instanceof ServerTransferDataProtoc) {
+			ServerTransferDataProtoc serverTransferData = (ServerTransferDataProtoc) msg;
+			ServerEventCode code = ServerEventCode.valueOf(serverTransferData.getCode());
+			if (code != ServerEventCode.CODE_CLIENT_HEAD_BEAT) {
+				ClientSide client = ServerContains.CLIENT_SIDE_MAP.get(getId(ctx.channel()));
+				SimplePrinter.serverLog(client.getId() + " | " + client.getNickname() + " do:" + code.getMsg());
+				ServerEventListener.get(code).call(client, serverTransferData.getData());
+			}
+		}
+	}
+//用户时间
+	@Override
+	public void userEventTriggered(ChannelHandlerContext ctx, Object evt) throws Exception {
+		if (evt instanceof IdleStateEvent) {
+			IdleStateEvent event = (IdleStateEvent) evt;
+			if (event.state() == IdleState.READER_IDLE) {
+				try {
+					clientOfflineEvent(ctx.channel());
+					ctx.channel().close();
+				} catch (Exception ignore) {
+				}
+			}
+		} else {
+			super.userEventTriggered(ctx, evt);
+		}
+	}
+
+}
+
+```
