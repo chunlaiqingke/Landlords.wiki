@@ -28,3 +28,58 @@ public class SimpleServer {
 	}
 }
 ```
+
+netty框架的启动
+```java
+public class ProtobufProxy implements Proxy{
+    @Override
+    public void start(int port) throws InterruptedException {
+
+//EventLoopGroup可以理解成netty线程池模型, EventLoop是线程模型
+//parentGroup进行io操作，chaildGroup进行业务处理
+        EventLoopGroup parentGroup = Epoll.isAvailable() ? new EpollEventLoopGroup() : new NioEventLoopGroup();
+        EventLoopGroup childGroup = Epoll.isAvailable() ? new EpollEventLoopGroup() : new NioEventLoopGroup();
+        try {
+//ServerBootStrap是将parent和child组装一起，配合使用
+            ServerBootstrap bootstrap = new ServerBootstrap()
+                    .group(parentGroup, childGroup)
+                    .channel(Epoll.isAvailable() ? EpollServerSocketChannel.class : NioServerSocketChannel.class)
+                    .localAddress(new InetSocketAddress(port))
+                    .childHandler(new ChannelInitializer<SocketChannel>() {
+                        @Override
+                        protected void initChannel(SocketChannel ch) throws Exception {
+//pipeline是业务逻辑处理的前置操作，
+//包括二进制流的解析，拆包和装包，协议的解析，解析之后就是业务的请求和响应的对象或者数据
+//ProtobufTransferHandler就是请求流入时的最后一步，拿到请求数据，也是响应的第一步，pipeline请求进来是顺序的，响应出去是逆序的
+//ProtobufTransferHandler也是业务逻辑的入口
+                            ch.pipeline()
+                                .addLast(new IdleStateHandler(60 * 30, 0, 0, TimeUnit.SECONDS))
+                                .addLast(new ProtobufVarint32FrameDecoder())
+                                .addLast(new ProtobufDecoder(ServerTransferData.ServerTransferDataProtoc.getDefaultInstance()))
+                                .addLast(new ProtobufVarint32LengthFieldPrepender())
+                                .addLast(new ProtobufEncoder())
+                                .addLast(new SecondProtobufCodec())
+                                .addLast(new ProtobufTransferHandler());
+                        }
+                    });
+
+            ChannelFuture f = bootstrap .bind().sync();
+
+            SimplePrinter.serverLog("The protobuf server was successfully started on port " + port);
+            //Init robot.
+            RobotDecisionMakers.init();
+
+            ServerContains.THREAD_EXCUTER.execute(() -> {
+                Timer timer=new Timer();
+                timer.schedule(new RoomClearTask(), 0L, 3000L);
+            });
+            f.channel().closeFuture().sync();
+        } finally {
+            parentGroup.shutdownGracefully();
+            childGroup.shutdownGracefully();
+        }
+
+    }
+}
+
+```
