@@ -28,6 +28,7 @@ public class SimpleServer {
 	}
 }
 ```
+![image](https://github.com/user-attachments/assets/d5fd9da8-3f8d-479e-baa4-47663ec58b1f)
 
 netty框架的启动
 ```java
